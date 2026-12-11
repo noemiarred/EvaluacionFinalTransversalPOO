@@ -1,9 +1,9 @@
 package cl.duoc.petstyle.controller;
 
-import cl.duoc.petstyle.model.Bano;
-import cl.duoc.petstyle.model.CortePelo;
-import cl.duoc.petstyle.model.Dueno;
-import cl.duoc.petstyle.model.Servicio;
+import cl.duoc.petstyle.dao.PersistenciaException;
+import cl.duoc.petstyle.dao.ServicioJDBCDao;
+import cl.duoc.petstyle.model.*;
+import cl.duoc.petstyle.repository.ServicioRepository;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -11,11 +11,7 @@ import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
-import javafx.scene.control.Button;
-import javafx.scene.control.Label;
-import javafx.scene.control.TableColumn;
-import javafx.scene.control.TableView;
-import javafx.scene.control.TextField;
+import javafx.scene.control.*;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 
@@ -84,6 +80,7 @@ public class MainController {
     private ObservableList<Servicio> listaServiciosOriginales = FXCollections.observableArrayList();
     private ObservableList<Servicio> listaServiciosFiltrados = FXCollections.observableArrayList();
     private List<Dueno> duenos = new ArrayList<>();
+    private ServicioRepository repositorio = new ServicioRepository(new ServicioJDBCDao());
 
 
     @FXML
@@ -99,19 +96,30 @@ public class MainController {
 
         tableReservas.setItems(listaServiciosFiltrados);
 
-        // ESTA LINEA DESPUES SE DEBE QUITAR PARA LA IMPLEMENTACIÓN CON LA BASE DE DATOS
-        cargarEjemplos();
-
-        filtrarServicios("");
-        actualizarIndicadores();
+        cargarDatosDesdeBD();
 
         txtBuscador.textProperty().addListener((obs, anterior, nuevo) -> filtrarServicios(nuevo));
 
+        actualizarBotonEstado(null);
+
+        tableReservas.getSelectionModel().selectedItemProperty().addListener((obs, anterior, seleccionado) -> actualizarBotonEstado(seleccionado));
     }
 
     @FXML
     void onCambiarEstado() {
+        Servicio seleccionado = tableReservas.getSelectionModel().getSelectedItem();
 
+
+        if (seleccionado == null || seleccionado.getEstado().equals(Estado.ENTREGADO)){
+            return;
+        }
+
+        try{
+            repositorio.cambiarEstado(seleccionado);
+            cargarDatosDesdeBD();
+        } catch (PersistenciaException e) {
+            mostrarError(e.getMessage());
+        }
     }
 
     @FXML
@@ -128,7 +136,31 @@ public class MainController {
 
     @FXML
     void onEliminar() {
+        Servicio seleccionado = tableReservas.getSelectionModel().getSelectedItem();
 
+        if (seleccionado==null){
+            mostrarError("Debes seleccionar primero una reserva.");
+            return;
+        }
+
+        Alert confirmacion = new Alert(Alert.AlertType.CONFIRMATION);
+        confirmacion.initOwner(tableReservas.getScene().getWindow());
+        confirmacion.setTitle("Eliminar reserva");
+        confirmacion.setHeaderText(null);
+        confirmacion.setContentText("Quieres eliminar la reserva " + seleccionado.getCodigo() + "?");
+
+        ButtonType respuesta = confirmacion.showAndWait().orElse(ButtonType.CANCEL);
+
+        if (respuesta != ButtonType.OK) {
+            return;
+        }
+
+        try{
+            repositorio.eliminar(seleccionado.getCodigo());
+            cargarDatosDesdeBD();
+        } catch (PersistenciaException e){
+            mostrarError(e.getMessage());
+        }
     }
 
     @FXML
@@ -136,19 +168,8 @@ public class MainController {
         abrirFormulario(null);
     }
 
-    // ESTE METODO DESPUES SE DEBE QUITAR PARA LA IMPLEMENTACIÓN CON LA BASE DE DATOS
-    private void cargarEjemplos(){
-        Dueno camila = new Dueno("11111111-1", "Camila Ejemplo", 912345678, null);
-        Dueno diego =  new Dueno("22222222-2", "Diego Ejemplo", 912345670, null);
-
-        duenos.add(camila);
-        duenos.add(diego);
-
-        Bano agregarCamila = new Bano("BA-0001", "Luna", "Mestiza", 11, 4, LocalDate.now(), "09:00", camila, true, true);
-        CortePelo agregarDiego = new CortePelo("CP-0001","Toby", "Poodle",10,3,LocalDate.now(),"10:30",diego,"Tijera",true);
-
-
-        listaServiciosOriginales.addAll(agregarCamila,agregarDiego);
+    private void filtrarServicios() {
+        filtrarServicios(txtBuscador.getText());
     }
 
     private void filtrarServicios(String textoBuscar){
@@ -218,15 +239,65 @@ public class MainController {
             return;
         }
 
-        if ( servicioOriginal == null){
-            listaServiciosOriginales.add(guardado);
-        } else{
-            int posicion = listaServiciosOriginales.indexOf(servicioOriginal);
-            listaServiciosOriginales.set(posicion,guardado);
+        try {
+            if ( servicioOriginal == null){
+                repositorio.insertar(guardado);
+            } else{
+                repositorio.actualizar(guardado);
+            }
+
+           cargarDatosDesdeBD();
+
+        } catch (PersistenciaException e) {
+            mostrarError(e.getMessage());
         }
 
-        filtrarServicios(txtBuscador.getText());
-        actualizarIndicadores();
+    }
+
+    private void cargarDatosDesdeBD() {
+        try {
+            List<Servicio> reservas = repositorio.obtenerTodos();
+            List<Dueno> duenosCargados = repositorio.obtenerDuenos();
+
+            listaServiciosOriginales.setAll(reservas);
+
+            duenos.clear();
+            duenos.addAll(duenosCargados);
+
+            filtrarServicios();
+            actualizarIndicadores();
+            lblMensaje.setText("");
+
+        } catch (PersistenciaException e) {
+            mostrarError(e.getMessage());
+        }
+    }
+
+    private void actualizarBotonEstado(Servicio servicioSeleccionado) {
+        if (servicioSeleccionado == null) {
+            btnCambiarEstado.setText("Cambiar estado");
+            btnCambiarEstado.setDisable(true);
+            return;
+        }
+
+        String estado = servicioSeleccionado.getEstado();
+
+        if (estado.equals(Estado.RESERVADO)){
+            btnCambiarEstado.setText("Iniciar atención");
+            btnCambiarEstado.setDisable(false);
+        } else if (estado.equals(Estado.EN_PROCESO)){
+            btnCambiarEstado.setText("Marcar listo");
+            btnCambiarEstado.setDisable(false);
+        } else if (estado.equals(Estado.LISTO_PARA_ENTREGA)){
+            btnCambiarEstado.setText("Confirmar entrega");
+            btnCambiarEstado.setDisable(false);
+        } else if (estado.equals(Estado.ENTREGADO)){
+            btnCambiarEstado.setText("Atención finalizada");
+            btnCambiarEstado.setDisable(true);
+        } else {
+            btnCambiarEstado.setText("Cambiar estado");
+            btnCambiarEstado.setDisable(true);
+        }
     }
 
     private void mostrarError(String mensaje) {

@@ -1,10 +1,7 @@
 package cl.duoc.petstyle.dao;
 
 import cl.duoc.petstyle.conexion.ConexionBD;
-import cl.duoc.petstyle.model.Bano;
-import cl.duoc.petstyle.model.CortePelo;
-import cl.duoc.petstyle.model.Dueno;
-import cl.duoc.petstyle.model.Servicio;
+import cl.duoc.petstyle.model.*;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -65,7 +62,7 @@ public class ServicioJDBCDao implements ServicioDAO{
                 }
             }
 
-        } catch (Exception e) {
+        } catch (SQLException | IllegalArgumentException e) {
             throw new PersistenciaException("No se pudieron cargar las reservas.", e);
         }
         return servicios;
@@ -73,52 +70,74 @@ public class ServicioJDBCDao implements ServicioDAO{
 
     @Override
     public void insertar(Servicio servicio) throws PersistenciaException {
-
+        int idTipoServicio;
         String tipoServicio = servicio.getTipo();
         String sql;
-        if (tipoServicio.equals("Baño")) {
+        if (tipoServicio.equals(Bano.TIPO)) {
             sql = "INSERT INTO servicio (codigo, id_tipo_servicio, rut_dueno, nombre_mascota, raza, peso, edad, fecha_reserva, hora_reserva, con_pulgas, limpieza_dental) VALUES (?,?,?,?,?,?,?,?,?,?,?)";
+            idTipoServicio = 1;
         } else {
             sql = "INSERT INTO servicio (codigo, id_tipo_servicio, rut_dueno, nombre_mascota, raza, peso, edad, fecha_reserva, hora_reserva, id_tipo_corte, con_nudos) VALUES (?,?,?,?,?,?,?,?,?,?,?)";
+            idTipoServicio = 2;
         }
 
-        try (Connection conexion = ConexionBD.getConnection();
-            PreparedStatement ps = conexion.prepareStatement(sql)){
-            ps.setString(1,servicio.getCodigo());
-            ps.setString(3,servicio.getDueno().getRut());
-            ps.setString(4,servicio.getNombreMascota());
-            ps.setString(5,servicio.getRaza());
-            ps.setDouble(6,servicio.getPeso());
-            ps.setInt(7,servicio.getEdad());
-            ps.setDate(8,java.sql.Date.valueOf(servicio.getFechaReserva()));
-            ps.setString(9,servicio.getHoraReserva());
 
-            if (servicio instanceof Bano) {
-                Bano bano = (Bano) servicio;
+        try(Connection conexion = ConexionBD.getConnection()) {
+            conexion.setAutoCommit(false);
 
-                ps.setInt(2,1);
-                ps.setBoolean(10,bano.isConPulgas());
-                ps.setBoolean(11,bano.isLimpiezaDental());
-            } else {
-                CortePelo cortePelo = (CortePelo) servicio;
-                int idTipoCorte = buscarIdTipoCorte(conexion, cortePelo.getTipoCorte());
+            try{
+                validarCupo(conexion,idTipoServicio,tipoServicio);
 
-                ps.setInt(2,2);
-                ps.setInt(10, idTipoCorte);
-                ps.setBoolean(11, cortePelo.isConNudos());
-            }
 
-            int filasAfectadas = ps.executeUpdate();
-            if (filasAfectadas != 1) {
-                throw new SQLException("Ocurrió un error, no se pudo crear la reserva.");
+                try (PreparedStatement ps = conexion.prepareStatement(sql)){
+                    ps.setString(1,servicio.getCodigo());
+                    ps.setInt(2,idTipoServicio);
+                    ps.setString(3,servicio.getDueno().getRut());
+                    ps.setString(4,servicio.getNombreMascota());
+                    ps.setString(5,servicio.getRaza());
+                    ps.setDouble(6,servicio.getPeso());
+                    ps.setInt(7,servicio.getEdad());
+                    ps.setDate(8,java.sql.Date.valueOf(servicio.getFechaReserva()));
+                    ps.setString(9,servicio.getHoraReserva());
+
+                    if (servicio instanceof Bano) {
+                        Bano bano = (Bano) servicio;
+
+                        ps.setBoolean(10,bano.isConPulgas());
+                        ps.setBoolean(11,bano.isLimpiezaDental());
+                    } else {
+                        CortePelo cortePelo = (CortePelo) servicio;
+                        int idTipoCorte = buscarIdTipoCorte(conexion, cortePelo.getTipoCorte());
+
+                        ps.setInt(10, idTipoCorte);
+                        ps.setBoolean(11, cortePelo.isConNudos());
+                    }
+
+                    int filasAfectadas = ps.executeUpdate();
+                    if (filasAfectadas != 1) {
+                        throw new SQLException("Ocurrió un error, no se pudo crear la reserva.");
+                    }
+
+                }
+                conexion.commit();
+            }catch (SQLException | PersistenciaException e) {
+                try {
+                    conexion.rollback();
+                } catch (SQLException errorRevertir){
+                    e.addSuppressed(errorRevertir);
+                }
+
+                throw e;
             }
 
         } catch (SQLException e) {
             if (e.getErrorCode() == 1062) {
-                throw new PersistenciaException("Ya existe una reserva con ese código.",e);
+                throw new PersistenciaException("Ya existe una reserva con ese código.", e);
             }
+
             throw new PersistenciaException("No se pudo registrar la reserva.",e);
         }
+
     }
 
     @Override
@@ -165,6 +184,103 @@ public class ServicioJDBCDao implements ServicioDAO{
         } catch (SQLException e) {
             throw new PersistenciaException("No se pudo editar la reserva.",e);
         }
+    }
+
+    @Override
+    public void eliminar(String codigo) throws PersistenciaException {
+        String sql = "DELETE FROM servicio WHERE codigo = ?";
+
+        try (Connection conexion = ConexionBD.getConnection();
+            PreparedStatement ps = conexion.prepareStatement(sql)){
+            ps.setString(1,codigo);
+
+            int filasAfectadas = ps.executeUpdate();
+            if (filasAfectadas != 1) {
+                throw new PersistenciaException("No se encontró una reserva con el código " + codigo, null);
+            }
+        } catch (SQLException e) {
+            throw new PersistenciaException("No se pudo eliminar la reserva.",e);
+        }
+    }
+
+    @Override
+    public void cambiarEstado(Servicio servicio) throws PersistenciaException {
+        String estadoActual = servicio.getEstado();
+        int idEstadoActual;
+        int idEstadoSiguiente;
+
+        if (Estado.RESERVADO.equals(estadoActual)) {
+            idEstadoActual = 1;
+            idEstadoSiguiente = 2;
+        } else if (Estado.EN_PROCESO.equals(estadoActual)){
+            idEstadoActual = 2;
+            idEstadoSiguiente = 3;
+        }else if (Estado.LISTO_PARA_ENTREGA.equals(estadoActual)){
+            idEstadoActual = 3;
+            idEstadoSiguiente = 4;
+        } else {
+            throw new PersistenciaException("La atención ya está finalizada.", null);
+        }
+
+        String sql = "UPDATE servicio SET id_estado = ? WHERE codigo = ? AND id_estado = ?";
+
+        try (Connection conexion = ConexionBD.getConnection();
+            PreparedStatement ps = conexion.prepareStatement(sql)){
+
+            ps.setInt(1,idEstadoSiguiente);
+            ps.setString(2,servicio.getCodigo());
+            ps.setInt(3,idEstadoActual);
+
+            int filasAfectadas = ps.executeUpdate();
+
+            if(filasAfectadas != 1) {
+                throw new PersistenciaException("La reserva cambió de estado o ya no existe. Vuelve a cargar el listado.", null);
+            }
+
+        } catch (SQLException e) {
+            throw new PersistenciaException("No se pudo cambiar el estado de la reserva",e);
+        }
+    }
+
+    @Override
+    public List<Dueno> obtenerDuenos() throws PersistenciaException {
+        try (Connection conexion = ConexionBD.getConnection()){
+            return cargarDuenos(conexion);
+        } catch (SQLException e) {
+            throw new PersistenciaException("No se pudieron cargar los dueños.", e);
+        }
+    }
+
+    private void validarCupo(Connection conexion, int idTipoServicio, String tipo) throws SQLException, PersistenciaException {
+        String sqlBloqueo = "SELECT id_tipo_servicio FROM tipo_servicio WHERE id_tipo_servicio = ?";
+
+        try (PreparedStatement ps = conexion.prepareStatement(sqlBloqueo)){
+            ps.setInt(1, idTipoServicio);
+
+            try (ResultSet rs = ps.executeQuery()){
+                if (!rs.next()){
+                    throw new SQLException("No se encontró el tipo de servicio");
+                }
+            }
+
+        }
+
+        String sqlCupo = "SELECT COUNT(*) FROM servicio WHERE id_tipo_servicio = ? AND id_estado <> ?";
+
+        try (PreparedStatement ps = conexion.prepareStatement(sqlCupo)){
+            ps.setInt(1,idTipoServicio);
+            ps.setInt(2,4);
+
+            try (ResultSet rs = ps.executeQuery()){
+                rs.next();
+                int pendientes = rs.getInt(1);
+
+                if (pendientes >= 2){
+                    throw new PersistenciaException("Ya hay 2 servicios de "+tipo+" pendientes de entrega.", null);
+                }
+            }
+        }
+
     }
 
     private List<Dueno> cargarDuenos(Connection conexion) throws SQLException {

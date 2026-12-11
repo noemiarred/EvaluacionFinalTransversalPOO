@@ -109,14 +109,13 @@ public abstract class Servicio {
         {
             throw new IllegalArgumentException("La hora de reserva no puede ser vacia, debe tener formato HH:mm.");
         }
-        String[] horaReservaDividida = horaReserva.split(":");
         int horas = 0;
         int minutos = 0;
         try {
-            horas = Integer.valueOf(horaReservaDividida[0]);
-            minutos = Integer.valueOf(horaReservaDividida[1]);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("El formato de hora de reserva debe ser HH:mm.");
+            horas = Integer.parseInt(horaReserva.substring(0,2));
+            minutos = Integer.parseInt(horaReserva.substring(3,5));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("El formato de hora de reserva debe ser HH:mm.", e);
         }
 
         if (horas <9 || horas >18 || (horas == 18 && minutos > 0)){
