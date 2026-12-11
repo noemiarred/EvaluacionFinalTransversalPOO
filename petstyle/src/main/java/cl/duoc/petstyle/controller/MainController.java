@@ -9,16 +9,23 @@ import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
 
 import java.beans.PropertyEditorSupport;
+import java.io.IOException;
 import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public class MainController {
@@ -76,6 +83,7 @@ public class MainController {
 
     private ObservableList<Servicio> listaServiciosOriginales = FXCollections.observableArrayList();
     private ObservableList<Servicio> listaServiciosFiltrados = FXCollections.observableArrayList();
+    private List<Dueno> duenos = new ArrayList<>();
 
 
     @FXML
@@ -97,7 +105,7 @@ public class MainController {
         filtrarServicios("");
         actualizarIndicadores();
 
-        txtBuscador.textProperty().addListener((observable, anterior, nuevo) -> filtrarServicios(nuevo));
+        txtBuscador.textProperty().addListener((obs, anterior, nuevo) -> filtrarServicios(nuevo));
 
     }
 
@@ -107,8 +115,15 @@ public class MainController {
     }
 
     @FXML
-    void onEditar() {
+    void onEditar() throws IOException {
+        Servicio seleccionado = tableReservas.getSelectionModel().getSelectedItem();
 
+        if (seleccionado == null) {
+            mostrarError("Debes seleccionar primero una reserva.");
+            return;
+        }
+
+        abrirFormulario(seleccionado);
     }
 
     @FXML
@@ -117,14 +132,17 @@ public class MainController {
     }
 
     @FXML
-    void onNuevaReserva() {
-
+    void onNuevaReserva() throws IOException {
+        abrirFormulario(null);
     }
 
     // ESTE METODO DESPUES SE DEBE QUITAR PARA LA IMPLEMENTACIÓN CON LA BASE DE DATOS
     private void cargarEjemplos(){
         Dueno camila = new Dueno("11111111-1", "Camila Ejemplo", 912345678, null);
         Dueno diego =  new Dueno("22222222-2", "Diego Ejemplo", 912345670, null);
+
+        duenos.add(camila);
+        duenos.add(diego);
 
         Bano agregarCamila = new Bano("BA-0001", "Luna", "Mestiza", 11, 4, LocalDate.now(), "09:00", camila, true, true);
         CortePelo agregarDiego = new CortePelo("CP-0001","Toby", "Poodle",10,3,LocalDate.now(),"10:30",diego,"Tijera",true);
@@ -174,5 +192,50 @@ public class MainController {
         String fechaFormateada = fecha.format(formateador);
 
         return fechaFormateada;
+    }
+
+    private void abrirFormulario(Servicio servicioOriginal) throws IOException {
+        FXMLLoader loader = new FXMLLoader(getClass().getResource("/cl/duoc/petstyle/view/reserva-view.fxml"));
+
+        Scene escena = new Scene(loader.load());
+        ReservaController controller = loader.getController();
+        controller.configurar(duenos,listaServiciosOriginales,servicioOriginal);
+
+        Stage ventana = new Stage();
+        if (servicioOriginal == null) {
+            ventana.setTitle("Nueva Reserva");
+        } else {
+            ventana.setTitle("Editar Reserva");
+        }
+
+        ventana.initOwner(tableReservas.getScene().getWindow());
+        ventana.initModality(Modality.APPLICATION_MODAL);
+        ventana.setScene(escena);
+        ventana.showAndWait();
+
+        Servicio guardado = controller.getGuardado();
+        if (guardado == null) {
+            return;
+        }
+
+        if ( servicioOriginal == null){
+            listaServiciosOriginales.add(guardado);
+        } else{
+            int posicion = listaServiciosOriginales.indexOf(servicioOriginal);
+            listaServiciosOriginales.set(posicion,guardado);
+        }
+
+        filtrarServicios(txtBuscador.getText());
+        actualizarIndicadores();
+    }
+
+    private void mostrarError(String mensaje) {
+        lblMensaje.setText(mensaje);
+        lblMensaje.getStyleClass().set(0,"mensaje-error");
+    }
+
+    private void mostrarExito(String mensaje) {
+        lblMensaje.setText(mensaje);
+        lblMensaje.getStyleClass().set(0,"mensaje-exito");
     }
 }

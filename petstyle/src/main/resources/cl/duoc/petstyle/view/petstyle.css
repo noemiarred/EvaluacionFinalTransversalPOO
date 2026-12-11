@@ -19,3 +19,11 @@
 .label-servicios-registrados {
     -fx-background-color:   #e3e9fa;
 }
+
+.mensaje-error {
+    -fx-text-fill: #d15f5f;
+}
+
+.mensaje-exito {
+    -fx-text-fill: #00ca00;
+}
